@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>每日成长</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { font-family: 'Noto Serif SC', Georgia, serif; background: #FAF7F2; color: #3D3330; }
+  button { font-family: inherit; }
+  textarea { font-family: inherit; }
+  @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes slideUp { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.9/babel.min.js"></script>
+<script type="text/babel">
+const { useState, useEffect, useRef } = React;
+
+const STORAGE_KEY = "daily-growth-data-v3";
+
+const colors = {
+  bg: "#FAF7F2", card: "#FFFFFF", accent: "#C8A87C", accentLight: "#F0E6D6",
+  text: "#3D3330", textMuted: "#9B8E85", textLight: "#C4B8AE", border: "#EDE6DD",
+  gold: "#D4A843", green: "#7BAE7F", blue: "#7BA0C4", red: "#C47B7B",
+  warmGlow: "rgba(200, 168, 124, 0.08)",
+};
+
+const getToday = () => new Date().toISOString().split("T")[0];
+const isWorkday = () => { const d = new Date().getDay(); return d >= 1 && d <= 5; };
+const getGreeting = () => {
+  const h = new Date().getHours();
+  if (h < 6) return "夜深了"; if (h < 9) return "早上好"; if (h < 12) return "上午好";
+  if (h < 14) return "中午好"; if (h < 18) return "下午好"; return "晚上好";
+};
+const formatDate = (s) => {
+  const d = new Date(s);
+  return ["一月","二月","三月","四月","五月","六月","七月","八月","九月","十月","十一月","十二月"][d.getMonth()] + " " + d.getDate() + "日";
+};
+const fmt = (n) => Math.abs(n) >= 10000 ? (n / 10000).toFixed(2) + "万" : n.toLocaleString("zh-CN");
+const getDayCount = (entries) => {
+  if (!entries?.length) return 0;
+  return Math.floor((new Date() - new Date(entries[0].date)) / 86400000) + 1;
+};
+const getStreak = (entries) => {
+  if (!entries?.length) return 0;
+  const dates = new Set(entries.map(e => e.date));
+  let streak = 0, d = new Date(getToday());
+  while (dates.has(d.toISOString().split("T")[0])) { streak++; d.setDate(d.getDate() - 1); }
+  return streak;
+};
+
+const BASE_DATE = "2026-04-20";
+const ASSETS = [
+  { name: "黄金",    color: colors.gold, dailyInput: 200, baseDays: 89,  annualReturn: 0.03, baseValue: 17851 },
+  { name: "S&P 500", color: colors.blue, dailyInput: 400, baseDays: 34,  annualReturn: 0.08, baseValue: 13625 },
+  { name: "美股",    color: colors.green, dailyInput: 400, baseDays: 423, annualReturn: 0.80, baseValue: 288345 },
+];
+
+const countWorkdays = (start, end) => {
+  let c = 0, d = new Date(start); d.setDate(d.getDate() + 1);
+  const e = new Date(end);
+  while (d <= e) { const day = d.getDay(); if (day >= 1 && day <= 5) c++; d.setDate(d.getDate() + 1); }
+  return c;
+};
+
+const calcAsset = (c) => {
+  const extra = countWorkdays(BASE_DATE, getToday());
+  const totalDays = c.baseDays + extra;
+  const dr = Math.pow(1 + c.annualReturn, 1 / 252) - 1;
+  let cv = c.baseValue * Math.pow(1 + dr, extra);
+  for (let i = 0; i < extra; i++) cv += c.dailyInput * Math.pow(1 + dr, extra - i);
+  const totalIn = totalDays * c.dailyInput;
+  const dailyReturnAmt = Math.round(cv * dr);
+  const todayInput = isWorkday() ? c.dailyInput : 0;
+  return { ...c, totalDays, currentValue: Math.round(cv), totalInvested: Math.round(totalIn), totalReturn: Math.round(cv - totalIn), todayInput, dailyReturnAmt, todayGrowth: todayInput + dailyReturnAmt };
+};
+
+const messages = [
+  "今天结束的时候，你会比现在更富有一点点。",
+  "金钱资产在增长，流量资产等你添一条。",
+  "不需要大的快乐，一点点确定的方向感就够了。",
+  "你一直在往前走。",
+  "今天又是积累的一天。",
+  "一点一点买的，一点一点写的，时间会让它变大。",
+  "你不需要被谁认可。你只需要继续记录自己。",
+];
+
+// localStorage helpers
+const loadStorage = () => {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    return raw ? JSON.parse(raw) : { entries: [] };
+  } catch { return { entries: [] }; }
+};
+const saveStorage = (data) => {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); } catch (e) { console.error(e); }
+};
+
+function App() {
+  const [data, setData] = useState(() => loadStorage());
+  const [view, setView] = useState("home");
+  const [inputText, setInputText] = useState("");
+  const [msg] = useState(() => messages[Math.floor(Math.random() * messages.length)]);
+  const [saving, setSaving] = useState(false);
+  const [showSaved, setShowSaved] = useState(false);
+  const ref = useRef(null);
+
+  const assets = ASSETS.map(calcAsset);
+  const totalValue = assets.reduce((s, a) => s + a.currentValue, 0);
+  const totalTodayGrowth = assets.reduce((s, a) => s + a.todayGrowth, 0);
+  const totalTodayInput = assets.reduce((s, a) => s + a.todayInput, 0);
+  const totalTodayReturn = assets.reduce((s, a) => s + a.dailyReturnAmt, 0);
+
+  const save = () => {
+    if (!inputText.trim()) return;
+    setSaving(true);
+    const entry = { date: getToday(), text: inputText.trim(), time: new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" }) };
+    const nd = { ...data, entries: [...(data.entries || []), entry] };
+    saveStorage(nd);
+    setData(nd);
+    setInputText("");
+    setShowSaved(true);
+    setTimeout(() => { setShowSaved(false); setView("home"); }, 1200);
+    setSaving(false);
+  };
+
+  const todayEntries = data?.entries?.filter(e => e.date === getToday()) || [];
+  const totalEntries = data?.entries?.length || 0;
+  const streak = getStreak(data?.entries || []);
+  const dayCount = getDayCount(data?.entries || []);
+  const grouped = {};
+  (data?.entries || []).slice().reverse().forEach(e => { if (!grouped[e.date]) grouped[e.date] = []; grouped[e.date].push(e); });
+
+  const wrap = { minHeight: "100vh", background: colors.bg, fontFamily: "'Noto Serif SC', Georgia, serif", color: colors.text, display: "flex", flexDirection: "column", maxWidth: "480px", margin: "0 auto" };
+
+  if (view === "home") return (
+    <div style={wrap}>
+      <div style={{ padding: "40px 28px 20px", background: `linear-gradient(180deg, ${colors.warmGlow} 0%, transparent 100%)` }}>
+        <div style={{ fontSize: "12px", color: colors.textMuted, letterSpacing: "3px", marginBottom: "6px" }}>{getGreeting()}</div>
+        <div style={{ fontSize: "18px", fontWeight: 400, lineHeight: 1.7, maxWidth: "320px", animation: "slideUp 0.6s ease" }}>{msg}</div>
+      </div>
+
+      <div style={{ padding: "0 28px", flex: 1 }}>
+        {/* Hero */}
+        <div style={{ background: "linear-gradient(135deg, #3D3330 0%, #5a4a44 100%)", borderRadius: "18px", padding: "26px 24px", marginBottom: "14px", color: "#fff", position: "relative", overflow: "hidden", animation: "slideUp 0.7s ease" }}>
+          <div style={{ position: "absolute", top: "-30px", right: "-20px", width: "120px", height: "120px", borderRadius: "50%", background: "rgba(200,168,124,0.1)" }} />
+          <div style={{ position: "absolute", bottom: "-40px", right: "30px", width: "80px", height: "80px", borderRadius: "50%", background: "rgba(200,168,124,0.06)" }} />
+          <div style={{ fontSize: "11px", color: "rgba(255,255,255,0.5)", letterSpacing: "3px", marginBottom: "12px" }}>
+            {isWorkday() ? "今天这一天，你在为自己赚" : "即使休息，你的钱也在为你赚"}
+          </div>
+          <div style={{ fontSize: "42px", fontWeight: 300, letterSpacing: "-1px", marginBottom: "4px" }}>+¥{fmt(totalTodayGrowth)}</div>
+          <div style={{ display: "flex", gap: "12px", marginTop: "16px" }}>
+            {isWorkday() && (
+              <div style={{ background: "rgba(255,255,255,0.08)", borderRadius: "10px", padding: "10px 14px", flex: 1 }}>
+                <div style={{ fontSize: "11px", color: "rgba(255,255,255,0.45)", marginBottom: "4px" }}>定投</div>
+                <div style={{ fontSize: "18px", fontWeight: 300 }}>+¥{fmt(totalTodayInput)}</div>
+                <div style={{ fontSize: "10px", color: "rgba(255,255,255,0.35)", marginTop: "2px" }}>你的劳动 → 你的资产</div>
+              </div>
+            )}
+            <div style={{ background: "rgba(255,255,255,0.08)", borderRadius: "10px", padding: "10px 14px", flex: 1 }}>
+              <div style={{ fontSize: "11px", color: "rgba(255,255,255,0.45)", marginBottom: "4px" }}>收益</div>
+              <div style={{ fontSize: "18px", fontWeight: 300 }}>+¥{fmt(totalTodayReturn)}</div>
+              <div style={{ fontSize: "10px", color: "rgba(255,255,255,0.35)", marginTop: "2px" }}>你的钱在替你工作</div>
+            </div>
+          </div>
+        </div>
+
+        {/* Assets */}
+        <div style={{ background: colors.card, borderRadius: "16px", padding: "20px 22px", marginBottom: "14px", border: `1px solid ${colors.border}`, animation: "slideUp 0.8s ease" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: "6px" }}>
+            <div style={{ fontSize: "11px", color: colors.textMuted, letterSpacing: "2px" }}>总资产</div>
+            <div style={{ fontSize: "22px", fontWeight: 300 }}>¥{fmt(totalValue)}</div>
+          </div>
+          <div style={{ height: "1px", background: colors.border, margin: "12px 0" }} />
+          {assets.map((a, i) => (
+            <div key={i} style={{ marginBottom: i < assets.length - 1 ? "14px" : 0 }}>
+              <div style={{ display: "flex", alignItems: "center", marginBottom: "5px" }}>
+                <div style={{ width: "7px", height: "7px", borderRadius: "50%", background: a.color, marginRight: "10px" }} />
+                <div style={{ fontSize: "13px", flex: 1 }}>{a.name}</div>
+                <div style={{ fontSize: "14px" }}>¥{fmt(a.currentValue)}</div>
+              </div>
+              <div style={{ marginLeft: "17px", fontSize: "11px", color: colors.textMuted, lineHeight: 1.8 }}>
+                <div style={{ display: "flex", justifyContent: "space-between" }}>
+                  <span>{a.dailyInput}元/日 · 第{a.totalDays}天 · 年化 {(a.annualReturn * 100).toFixed(0)}%</span>
+                  <span style={{ color: colors.green }}>今日 +¥{a.todayGrowth}</span>
+                </div>
+                <div style={{ display: "flex", justifyContent: "space-between" }}>
+                  <span>已投入 ¥{fmt(a.totalInvested)}</span>
+                  <span style={{ color: a.totalReturn >= 0 ? colors.green : colors.red }}>
+                    累计收益 {a.totalReturn >= 0 ? "+" : ""}¥{fmt(a.totalReturn)}
+                  </span>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* 流量资产 */}
+        <div style={{ background: colors.card, borderRadius: "16px", padding: "20px 22px", marginBottom: "14px", border: `1px solid ${colors.border}`, animation: "slideUp 0.9s ease" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: "12px" }}>
+            <div style={{ fontSize: "11px", color: colors.textMuted, letterSpacing: "2px" }}>流量资产</div>
+            <div style={{ fontSize: "11px", color: todayEntries.length > 0 ? colors.green : colors.textLight }}>
+              {todayEntries.length > 0 ? `今日 +${todayEntries.length} 条` : "等你写一条"}
+            </div>
+          </div>
+          <div style={{ display: "flex" }}>
+            {[{ v: totalEntries, l: "条感悟" }, { v: dayCount, l: "天" }, { v: streak, l: "天连续" }].map((x, i) => (
+              <div key={i} style={{ flex: 1, textAlign: "center", padding: "8px 0", borderRight: i < 2 ? `1px solid ${colors.border}` : "none" }}>
+                <div style={{ fontSize: "22px", fontWeight: 300, color: colors.accent }}>{x.v}</div>
+                <div style={{ fontSize: "11px", color: colors.textMuted, marginTop: "2px" }}>{x.l}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {todayEntries.length > 0 && (
+          <div style={{ background: colors.warmGlow, borderRadius: "14px", padding: "16px 20px", marginBottom: "14px", borderLeft: `3px solid ${colors.accent}` }}>
+            <div style={{ fontSize: "11px", color: colors.textMuted, letterSpacing: "2px", marginBottom: "8px" }}>今日记录</div>
+            {todayEntries.map((e, i) => (
+              <div key={i} style={{ fontSize: "14px", lineHeight: 1.8, marginBottom: i < todayEntries.length - 1 ? "6px" : 0 }}>{e.text}</div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div style={{ padding: "14px 28px 34px", display: "flex", gap: "12px" }}>
+        <button onClick={() => { setView("write"); setTimeout(() => ref.current?.focus(), 100); }}
+          style={{ flex: 2, padding: "15px", background: colors.accent, color: "#fff", border: "none", borderRadius: "12px", fontSize: "14px", cursor: "pointer", letterSpacing: "1px" }}>
+          写下今天的感悟
+        </button>
+        <button onClick={() => setView("history")}
+          style={{ flex: 1, padding: "15px", background: "transparent", color: colors.textMuted, border: `1px solid ${colors.border}`, borderRadius: "12px", fontSize: "14px", cursor: "pointer" }}>
+          回顾
+        </button>
+      </div>
+    </div>
+  );
+
+  if (view === "write") return (
+    <div style={wrap}>
+      {showSaved && (
+        <div style={{ position: "fixed", inset: 0, background: "rgba(250,247,242,0.95)", display: "flex", alignItems: "center", justifyContent: "center", flexDirection: "column", zIndex: 100, animation: "fadeIn .3s ease" }}>
+          <div style={{ fontSize: "40px", marginBottom: "16px" }}>✓</div>
+          <div style={{ fontSize: "16px", color: colors.accent }}>已记录。你的资产又多了一点。</div>
+        </div>
+      )}
+      <div style={{ padding: "48px 28px 20px" }}>
+        <button onClick={() => setView("home")} style={{ background: "none", border: "none", color: colors.textMuted, fontSize: "14px", cursor: "pointer", padding: 0, marginBottom: "32px" }}>← 返回</button>
+        <div style={{ fontSize: "11px", color: colors.textMuted, letterSpacing: "3px", marginBottom: "8px" }}>{formatDate(getToday())}</div>
+        <div style={{ fontSize: "20px", marginBottom: "32px", lineHeight: 1.6 }}>此刻的你，在想什么？</div>
+      </div>
+      <div style={{ padding: "0 28px", flex: 1 }}>
+        <textarea ref={ref} value={inputText} onChange={e => setInputText(e.target.value)} placeholder="一句话也好，一段话也好..."
+          style={{ width: "100%", minHeight: "200px", border: "none", background: "transparent", fontSize: "16px", color: colors.text, lineHeight: 2, resize: "none", outline: "none" }} />
+      </div>
+      <div style={{ padding: "20px 28px 40px" }}>
+        <button onClick={save} disabled={!inputText.trim() || saving}
+          style={{ width: "100%", padding: "16px", background: inputText.trim() ? colors.accent : colors.border, color: inputText.trim() ? "#fff" : colors.textLight, border: "none", borderRadius: "12px", fontSize: "14px", cursor: inputText.trim() ? "pointer" : "default", letterSpacing: "1px" }}>
+          {saving ? "记录中..." : "记录这一刻"}
+        </button>
+      </div>
+    </div>
+  );
+
+  if (view === "history") {
+    const dates = Object.keys(grouped);
+    return (
+      <div style={{ ...wrap, display: "block", maxWidth: "480px", margin: "0 auto" }}>
+        <div style={{ padding: "48px 28px 20px" }}>
+          <button onClick={() => setView("home")} style={{ background: "none", border: "none", color: colors.textMuted, fontSize: "14px", cursor: "pointer", padding: 0, marginBottom: "32px" }}>← 返回</button>
+          <div style={{ fontSize: "20px", marginBottom: "8px" }}>你走过的路</div>
+          <div style={{ fontSize: "13px", color: colors.textMuted, marginBottom: "32px" }}>{totalEntries} 条感悟 · {dayCount} 天</div>
+        </div>
+        <div style={{ padding: "0 28px 40px" }}>
+          {dates.length === 0
+            ? <div style={{ textAlign: "center", padding: "60px 0", color: colors.textLight, fontSize: "14px" }}>还没有记录。<br />你的第一条感悟在等着你。</div>
+            : dates.map(date => (
+              <div key={date} style={{ marginBottom: "28px" }}>
+                <div style={{ fontSize: "12px", color: colors.textMuted, letterSpacing: "2px", marginBottom: "12px", paddingBottom: "8px", borderBottom: `1px solid ${colors.border}` }}>{formatDate(date)}</div>
+                {grouped[date].map((e, i) => (
+                  <div key={i} style={{ fontSize: "14px", lineHeight: 1.9, marginBottom: "12px", paddingLeft: "12px", borderLeft: `2px solid ${colors.accentLight}` }}>
+                    <div>{e.text}</div>
+                    <div style={{ fontSize: "11px", color: colors.textLight, marginTop: "4px" }}>{e.time}</div>
+                  </div>
+                ))}
+              </div>
+            ))
+          }
+        </div>
+      </div>
+    );
+  }
+  return null;
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>
